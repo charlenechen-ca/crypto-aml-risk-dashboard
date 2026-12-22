@@ -1,296 +1,313 @@
-"""
-Crypto Risk & AML Monitoring Dashboard
-Nan Chen | Ontario Tech University
-Streamlit Cloud deployment — XGBoost only, no tensorflow/keras
-"""
+"""Account Integrity Review Lab — synthetic HITL investigation prototype."""
 
-import warnings
-warnings.filterwarnings("ignore")
-
-import streamlit as st
 import pandas as pd
-import numpy as np
-import plotly.graph_objects as go
-import plotly.express as px
-import yfinance as yf
-from sklearn.preprocessing import MinMaxScaler
-from sklearn.metrics import roc_auc_score, f1_score, mean_squared_error
-from xgboost import XGBClassifier, XGBRegressor
-import shap
+import streamlit as st
 
-st.set_page_config(page_title="Crypto Risk & AML Dashboard", page_icon="📊", layout="wide")
-st.title("Crypto Risk & AML Monitoring Dashboard")
-st.caption("Nan Chen · Ontario Tech University · XGBoost Price Forecasting + Crash Detection + AML Pattern Scoring")
-st.divider()
+from src.data import build_timeline, get_cases
+from src.evaluation import compare_versions, evaluate_version
+from src.graph import build_graph_figure
+from src.rules import VERSION_LABELS, evaluate_case
+from src.workflow import ACTIONS, REASON_CODES, create_audit_entry
 
-@st.cache_data(show_spinner="Downloading market data...")
-def load_raw(ticker):
-    df = yf.download(ticker, start="2021-01-01", end="2026-03-31", auto_adjust=True, progress=False)
-    df.columns = ["Close", "High", "Low", "Open", "Volume"]
-    return df[["Open", "High", "Low", "Close", "Volume"]].dropna()
 
-@st.cache_data(show_spinner="Engineering features...")
-def add_features(_df):
-    df = _df.copy()
-    df["MA7"] = df["Close"].rolling(7).mean()
-    df["MA21"] = df["Close"].rolling(21).mean()
-    df["MA_Ratio"] = df["MA7"] / df["MA21"]
-    delta = df["Close"].diff()
-    gain = delta.clip(lower=0).rolling(14).mean()
-    loss = (-delta.clip(upper=0)).rolling(14).mean()
-    df["RSI"] = 100 - (100 / (1 + gain / loss.replace(0, 1e-9)))
-    mid = df["Close"].rolling(20).mean()
-    std = df["Close"].rolling(20).std()
-    df["BB_Position"] = (df["Close"] - mid) / (2 * std + 1e-9)
-    ema12 = df["Close"].ewm(span=12).mean()
-    ema26 = df["Close"].ewm(span=26).mean()
-    macd = ema12 - ema26
-    df["MACD_Hist"] = macd - macd.ewm(span=9).mean()
-    df["Return"] = df["Close"].pct_change()
-    df["Volatility"] = df["Return"].rolling(7).std()
-    for lag in [1, 2, 3, 5, 7]:
-        df[f"Close_lag{lag}"] = df["Close"].shift(lag)
-        df[f"Return_lag{lag}"] = df["Return"].shift(lag)
-    df["Next_Return"] = df["Close"].pct_change().shift(-1)
-    df["Risk_Event"] = (df["Next_Return"] < -0.05).astype(int)
-    df["Target_Price"] = df["Close"].shift(-1)
-    return df.dropna()
+st.set_page_config(page_title="Account Integrity Review Lab", layout="wide")
 
-@st.cache_data(show_spinner="Adding BTC cross-asset signals...")
-def add_cross_asset(_sol_df, _btc_df):
-    sol = _sol_df.copy()
-    for lag in [1, 3, 7]:
-        for col in ["Return", "Volatility", "RSI", "MACD_Hist", "MA_Ratio"]:
-            sol[f"BTC_{col}_lag{lag}"] = _btc_df[col].shift(lag)
-    return sol.dropna()
+st.markdown(
+    """
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
+    :root {
+      --bg: #050810; --panel: #0c1220; --raised: #111a2b;
+      --border: #263451; --text: #e2e8f0; --muted: #a3b0c2;
+      --cyan: #22d3ee; --mint: #34d399; --amber: #fbbf24; --red: #f87171;
+    }
+    .stApp { background: var(--bg); color: var(--text); font-family: 'IBM Plex Sans', sans-serif; }
+    [data-testid="stHeader"] { background: var(--bg); }
+    [data-testid="stSidebar"] { background: #080d18; border-right: 1px solid var(--border); }
+    [data-testid="stSidebar"] * { font-family: 'IBM Plex Sans', sans-serif; }
+    h1, h2, h3 { color: var(--text); letter-spacing: -0.02em; }
+    h1 { font-size: 2rem !important; margin-bottom: 0 !important; }
+    h2 { font-size: 1.35rem !important; }
+    h3 { font-size: 1.08rem !important; }
+    p, label, .stMarkdown { font-size: 1rem; line-height: 1.55; }
+    .lab-kicker { color: var(--cyan); font: 600 0.75rem 'IBM Plex Mono', monospace;
+      letter-spacing: 0.16em; text-transform: uppercase; margin-bottom: 0.35rem; }
+    .lab-subtitle { color: var(--muted); max-width: 76ch; margin: 0.25rem 0 1rem; }
+    .lab-status { color: var(--mint); font: 500 0.75rem 'IBM Plex Mono', monospace;
+      letter-spacing: 0.08em; text-transform: uppercase; }
+    .case-title { font-size: 1.45rem; font-weight: 650; line-height: 1.25; margin-bottom: 0.2rem; }
+    .case-meta { color: var(--muted); font: 0.82rem 'IBM Plex Mono', monospace; }
+    .case-score-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+      border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+      margin: 0.85rem 0 1rem; padding: 0.75rem 0; gap: 0.75rem; }
+    .case-score-label { color: var(--muted); font: 0.7rem 'IBM Plex Mono', monospace;
+      letter-spacing: 0.08em; text-transform: uppercase; }
+    .case-score-value { color: var(--text); font: 600 1.15rem 'IBM Plex Mono', monospace;
+      margin-top: 0.25rem; overflow-wrap: anywhere; }
+    .evidence-band { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+      padding: 0.7rem 0; margin: 0.75rem 0; color: var(--muted); }
+    [data-testid="stMetric"] { background: var(--panel); border: 1px solid var(--border);
+      border-radius: 8px; padding: 0.85rem 1rem; }
+    [data-testid="stMetricLabel"] { color: var(--muted); font-family: 'IBM Plex Mono', monospace; }
+    [data-testid="stMetricValue"] { color: var(--text); font-family: 'IBM Plex Mono', monospace; }
+    [data-testid="stTabs"] button { font-family: 'IBM Plex Mono', monospace; font-size: 0.85rem; }
+    [data-testid="stTabs"] button[aria-selected="true"] { color: var(--cyan); }
+    .stButton button, .stDownloadButton button, [data-testid="stFormSubmitButton"] button {
+      min-height: 44px; border-radius: 8px; border: 1px solid var(--cyan);
+      background: var(--cyan); color: #082f49; font-weight: 650;
+      transition: transform 150ms ease, background 150ms ease;
+    }
+    .stButton button:hover, .stDownloadButton button:hover, [data-testid="stFormSubmitButton"] button:hover {
+      background: #67e8f9; border-color: #67e8f9; color: #082f49; transform: translateY(-1px);
+    }
+    button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+      outline: 2px solid var(--amber) !important; outline-offset: 2px !important;
+    }
+    [data-testid="stDataFrame"] { border: 1px solid var(--border); border-radius: 8px; }
+    [data-testid="stAlert"] { background: var(--raised); border: 1px solid var(--border); color: var(--text); }
+    .stRadio [role="radiogroup"] { gap: 0.55rem; }
+    .stRadio [role="radiogroup"] label { background: var(--panel); border: 1px solid var(--border);
+      border-radius: 8px; padding: 0.55rem 0.65rem; }
+    .stRadio [role="radiogroup"] label:has(input:checked) { border-color: var(--cyan); background: #0d1b2a; }
+    div[data-baseweb="select"] > div, input, textarea { background: var(--panel) !important;
+      color: var(--text) !important; border-color: var(--border) !important; }
+    code { font-family: 'IBM Plex Mono', monospace; }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
-FEATURES_REG = ["Close_lag1","Close_lag2","Close_lag3","Close_lag5","Close_lag7",
-                "Return_lag1","Return_lag2","Return_lag3",
-                "Volume","Volatility","MA7","MA21","MA_Ratio","RSI","BB_Position","MACD_Hist"]
-FEATURES_CLF = ["Volume","Volatility","MA7","RSI","BB_Position","MACD_Hist","MA_Ratio",
-                "Return_lag1","Return_lag2","Return_lag3"]
+if "audit_log" not in st.session_state:
+    st.session_state.audit_log = []
+if "case_status" not in st.session_state:
+    st.session_state.case_status = {}
 
-@st.cache_resource(show_spinner="Training price forecast model...")
-def train_regressor(key, _df, features):
-    X = _df[features].values
-    y = _df["Target_Price"].values
-    split = int(len(X) * 0.8)
-    scaler = MinMaxScaler()
-    X_tr = scaler.fit_transform(X[:split])
-    X_te = scaler.transform(X[split:])
-    y_tr, y_te = y[:split], y[split:]
-    reg = XGBRegressor(n_estimators=300, max_depth=4, learning_rate=0.05,
-                       subsample=0.8, colsample_bytree=0.8, random_state=42, tree_method="hist")
-    reg.fit(X_tr, y_tr)
-    pred = reg.predict(X_te)
-    rmse = float(np.sqrt(mean_squared_error(y_te, pred)))
-    mape = float(np.mean(np.abs((y_te - pred) / (y_te + 1e-9))) * 100)
-    return reg, scaler, round(mape, 2), round(rmse, 0)
+cases = get_cases()
+for case in cases:
+    case["status"] = st.session_state.case_status.get(case["id"], "Open")
 
-@st.cache_resource(show_spinner="Training crash detection model...")
-def train_classifier(key, _df, features):
-    X = _df[features].values
-    y = _df["Risk_Event"].values
-    split = int(len(X) * 0.8)
-    X_tr, X_te = X[:split], X[split:]
-    y_tr, y_te = y[:split], y[split:]
-    ratio = max((y_tr == 0).sum() / max((y_tr == 1).sum(), 1), 1)
-    clf = XGBClassifier(n_estimators=200, max_depth=3, learning_rate=0.05,
-                        scale_pos_weight=ratio, eval_metric="logloss",
-                        random_state=42, tree_method="hist")
-    clf.fit(X_tr, y_tr)
-    proba = clf.predict_proba(X_te)[:, 1]
-    auc = roc_auc_score(y_te, proba)
-    f1 = f1_score(y_te, (proba > 0.30).astype(int), zero_division=0)
-    return clf, round(auc, 4), round(f1, 4)
+st.markdown('<div class="lab-kicker">Account Integrity / Synthetic Review Environment</div>', unsafe_allow_html=True)
+st.title("Account Integrity Review Lab")
+st.markdown(
+    '<div class="lab-subtitle">An explainable investigation workspace for linked-account abuse, '
+    'API access anomalies, and identity evidence mismatches. Every case is synthetic; '
+    'every enforcement action requires human review.</div>',
+    unsafe_allow_html=True,
+)
+st.markdown('<div class="lab-status">● Prototype ready · no production data</div>', unsafe_allow_html=True)
 
 with st.sidebar:
-    st.header("Controls")
-    asset = st.selectbox("Select Asset", ["BTC", "SOL"])
-    window = st.slider("Lookback window (days)", 60, 365, 180)
-    threshold = st.slider("Crash alert threshold", 0.10, 0.50, 0.30, 0.05)
+    st.header("Review controls")
+    version = st.selectbox(
+        "Control version",
+        options=list(VERSION_LABELS),
+        format_func=lambda value: VERSION_LABELS[value],
+        help="Switch rule logic to compare how context and analyst feedback affect triage.",
+    )
+    threshold = st.slider("Alert threshold", 0, 100, 40, 5)
+    queue_mode = st.radio("Queue", ["Alert queue", "All cases", "Reviewed cases"])
     st.divider()
-    st.markdown("**Model Info**")
-    st.markdown("- Price forecast: XGBoost Regressor")
-    st.markdown("- Crash detection: XGBoost Classifier + SHAP")
-    st.markdown("- Threshold: 0.30 (recall-prioritised)")
-    st.markdown("- SOL: +15 cross-asset BTC lag features")
+    st.caption("Synthetic cases · in-memory decisions")
+    st.caption("Audit entries reset when the app session ends. No decision is sent to an external system.")
 
-btc_raw = load_raw("BTC-USD")
-sol_raw = load_raw("SOL-USD")
-btc_full = add_features(btc_raw)
-sol_full = add_cross_asset(add_features(sol_raw), btc_full)
-
-if asset == "BTC":
-    df_full = btc_full
-    f_reg, f_clf = FEATURES_REG, FEATURES_CLF
+results = {case["id"]: evaluate_case(case, version) for case in cases}
+alert_cases = [case for case in cases if results[case["id"]]["score"] >= threshold]
+reviewed_cases = [case for case in cases if case["id"] in st.session_state.case_status]
+if queue_mode == "Alert queue":
+    visible_cases = alert_cases
+elif queue_mode == "Reviewed cases":
+    visible_cases = reviewed_cases
 else:
-    btc_lags = [c for c in sol_full.columns if c.startswith("BTC_")]
-    df_full = sol_full
-    f_reg = FEATURES_REG + btc_lags
-    f_clf = FEATURES_CLF + btc_lags
+    visible_cases = cases
 
-df = df_full.tail(window).copy()
-reg, reg_scaler, reg_mape, reg_rmse = train_regressor(asset, df_full, f_reg)
-clf, xgb_auc, xgb_f1 = train_classifier(asset, df_full, f_clf)
+metric_cols = st.columns(4)
+metric_cols[0].metric("Alerts at threshold", len(alert_cases))
+metric_cols[1].metric(
+    "High / critical",
+    sum(results[case["id"]]["tier"] in {"High", "Critical"} for case in alert_cases),
+)
+metric_cols[2].metric("Accounts in alert cases", sum(case["account_count"] for case in alert_cases))
+metric_cols[3].metric("Session decisions", len(st.session_state.audit_log))
 
-tab1, tab2, tab3 = st.tabs(["Price Risk Dashboard", "AML Risk Scoring", "Regulatory Context"])
+st.divider()
+investigation_tab, evaluation_tab, method_tab = st.tabs(
+    ["Investigation workspace", "Control evaluation", "Method & limitations"]
+)
 
-with tab1:
-    st.subheader(f"{asset} — Price Risk Dashboard")
-    crash_proba = clf.predict_proba(df[f_clf].values)[:, 1]
-    df = df.copy()
-    df["Crash_Prob"] = crash_proba
-
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Current Price", f"${float(df['Close'].iloc[-1]):,.0f}")
-    c2.metric("Crash Probability", f"{float(crash_proba[-1]):.1%}")
-    c3.metric("Risk Tier", "Critical" if crash_proba[-1]>0.55 else "High" if crash_proba[-1]>0.35 else "Medium" if crash_proba[-1]>0.20 else "Low")
-    c4.metric(f"High-Risk Days (>{threshold:.0%})", f"{int((crash_proba>threshold).sum())} / {len(df)}")
-    st.divider()
-
-    mask = crash_proba > threshold
-    fig_price = go.Figure()
-    fig_price.add_trace(go.Scatter(x=df.index, y=df["Close"], name="Close Price", line=dict(color="#2196F3", width=1.5)))
-    fig_price.add_trace(go.Scatter(x=df.index[mask], y=df["Close"].values[mask], mode="markers",
-                                    name=f"Crash Alert (>{threshold:.0%})", marker=dict(color="red", size=7, symbol="x")))
-    fig_price.update_layout(title=f"{asset} Price with Crash Alerts", height=380, template="plotly_dark")
-    st.plotly_chart(fig_price, use_container_width=True)
-
-    fig_prob = go.Figure()
-    fig_prob.add_trace(go.Scatter(x=df.index, y=crash_proba, fill="tozeroy", name="Crash Probability", line=dict(color="#FF5722")))
-    fig_prob.add_hline(y=threshold, line_dash="dash", line_color="yellow", annotation_text=f"Threshold ({threshold:.0%})")
-    fig_prob.update_layout(title=f"Crash Probability  |  AUC {xgb_auc}  F1 {xgb_f1}", yaxis=dict(tickformat=".0%"), height=280, template="plotly_dark")
-    st.plotly_chart(fig_prob, use_container_width=True)
-
-    st.subheader("XGBoost Next-Day Price Forecast")
-    X_all = reg_scaler.transform(df_full[f_reg].values)
-    pred_all = reg.predict(X_all)
-    show_n = min(120, len(pred_all))
-    fig_reg = go.Figure()
-    fig_reg.add_trace(go.Scatter(x=df_full.index[-show_n:], y=df_full["Target_Price"].values[-show_n:], name="Actual", line=dict(color="#2196F3")))
-    fig_reg.add_trace(go.Scatter(x=df_full.index[-show_n:], y=pred_all[-show_n:], name="XGBoost Forecast", line=dict(color="#4CAF50", dash="dash")))
-    fig_reg.update_layout(title=f"Price Forecast  |  MAPE {reg_mape:.2f}%  RMSE ${reg_rmse:,.0f}", height=360, template="plotly_dark")
-    st.plotly_chart(fig_reg, use_container_width=True)
-
-    st.subheader("Feature Importance (SHAP)")
-    explainer = shap.TreeExplainer(clf)
-    shap_vals = explainer.shap_values(df_full[f_clf].tail(200))
-    shap_df = pd.DataFrame({"Feature": f_clf, "Mean |SHAP|": np.abs(shap_vals).mean(axis=0)}).sort_values("Mean |SHAP|", ascending=True)
-    fig_shap = px.bar(shap_df, x="Mean |SHAP|", y="Feature", orientation="h", title="Crash Risk Drivers",
-                      color="Mean |SHAP|", color_continuous_scale="Oranges")
-    fig_shap.update_layout(height=420, template="plotly_dark")
-    st.plotly_chart(fig_shap, use_container_width=True)
-
-with tab2:
-    st.subheader("AML Transaction Pattern Risk Scoring")
-    st.info("Select a transaction scenario or adjust parameters manually.")
-
-    SCENARIOS = {
-        "Normal retail purchase": {"amount_usd":500,"frequency_7d":2,"cross_border":False,"round_amount":False,"rapid_layering":False,"smurfing":False,"mixer_usage":False},
-        "High-frequency small transfers (structuring)": {"amount_usd":900,"frequency_7d":18,"cross_border":False,"round_amount":False,"rapid_layering":False,"smurfing":True,"mixer_usage":False},
-        "Large single cross-border transfer": {"amount_usd":85000,"frequency_7d":1,"cross_border":True,"round_amount":True,"rapid_layering":False,"smurfing":False,"mixer_usage":False},
-        "Rapid layering — multiple hops in 24h": {"amount_usd":22000,"frequency_7d":12,"cross_border":True,"round_amount":False,"rapid_layering":True,"smurfing":False,"mixer_usage":False},
-        "Mixer + cross-border + round amount": {"amount_usd":50000,"frequency_7d":5,"cross_border":True,"round_amount":True,"rapid_layering":False,"smurfing":False,"mixer_usage":True},
-    }
-
-    selected = st.selectbox("Transaction Scenario", list(SCENARIOS.keys()))
-    p = SCENARIOS[selected].copy()
-
-    with st.expander("Override parameters manually"):
-        col_a, col_b = st.columns(2)
-        with col_a:
-            p["amount_usd"] = st.number_input("Amount (USD)", 0, 1_000_000, int(p["amount_usd"]))
-            p["frequency_7d"] = st.slider("Transactions / 7 days", 1, 50, p["frequency_7d"])
-            p["cross_border"] = st.checkbox("Cross-border transfer", p["cross_border"])
-            p["round_amount"] = st.checkbox("Round-number amount", p["round_amount"])
-        with col_b:
-            p["rapid_layering"] = st.checkbox("Rapid layering pattern", p["rapid_layering"])
-            p["smurfing"] = st.checkbox("Smurfing / structuring", p["smurfing"])
-            p["mixer_usage"] = st.checkbox("Crypto mixer usage", p["mixer_usage"])
-
-    RULES = [
-        ("R1 — Amount exceeds $10,000 (FINTRAC reporting threshold)", 20, p["amount_usd"]>10000),
-        ("R2 — Amount exceeds $50,000 (large cash indicator)", 15, p["amount_usd"]>50000),
-        ("R3 — High transaction frequency (>10 in 7 days)", 20, p["frequency_7d"]>10),
-        ("R4 — Cross-border transfer (elevated jurisdiction risk)", 15, p["cross_border"]),
-        ("R5 — Round-number amount (classic structuring indicator)", 10, p["round_amount"]),
-        ("R6 — Rapid layering: multiple hops within 24 hours", 25, p["rapid_layering"]),
-        ("R7 — Smurfing: high-frequency sub-threshold amounts", 25, p["smurfing"]),
-        ("R8 — Crypto mixer usage detected (FATF red flag)", 30, p["mixer_usage"]),
-    ]
-
-    score = min(sum(pts for _, pts, hit in RULES if hit), 100)
-    triggered = [(label, pts) for label, pts, hit in RULES if hit]
-    tier, color = (("Low","#4CAF50") if score<20 else ("Medium","#FFC107") if score<45 else ("High","#FF5722") if score<70 else ("Critical","#B71C1C"))
-
-    c1, c2, c3 = st.columns(3)
-    c1.metric("AML Risk Score", f"{score} / 100")
-    c2.metric("Risk Tier", tier)
-    c3.metric("Rules Triggered", len(triggered))
-
-    fig_gauge = go.Figure(go.Indicator(mode="gauge+number", value=score, title={"text": "AML Risk Score"},
-        gauge={"axis":{"range":[0,100]},"bar":{"color":color},
-               "steps":[{"range":[0,20],"color":"#1B5E20"},{"range":[20,45],"color":"#F57F17"},
-                        {"range":[45,70],"color":"#BF360C"},{"range":[70,100],"color":"#7B1FA2"}],
-               "threshold":{"line":{"color":"white","width":3},"value":score}}))
-    fig_gauge.update_layout(height=300, template="plotly_dark")
-    st.plotly_chart(fig_gauge, use_container_width=True)
-
-    if triggered:
-        st.subheader("Triggered Risk Rules")
-        for label, _ in triggered:
-            st.error(label)
+with investigation_tab:
+    if not visible_cases:
+        st.info("No cases match this queue. Switch to All cases or adjust the alert threshold.")
     else:
-        st.success("No risk rules triggered — transaction pattern appears normal.")
+        queue_col, evidence_col, decision_col = st.columns([1.15, 2.2, 1.3], gap="medium")
+        with queue_col:
+            st.subheader("Case queue")
+            labels = [
+                f"{case['id']} · {results[case['id']]['score']:03d} · {case['title']}"
+                for case in visible_cases
+            ]
+            if st.session_state.get("case_selector") not in labels:
+                st.session_state.case_selector = labels[0]
+            selected_label = st.radio(
+                "Select a case",
+                labels,
+                key="case_selector",
+                label_visibility="collapsed",
+            )
+            selected_index = labels.index(selected_label)
+            case = visible_cases[selected_index]
+            result = results[case["id"]]
+            st.caption(f"{len(visible_cases)} cases · sorted as presented in the synthetic scenario set")
+            queue_rows = [
+                {
+                    "Case": item["id"],
+                    "Score": results[item["id"]]["score"],
+                    "Tier": results[item["id"]]["tier"],
+                    "Status": item["status"],
+                }
+                for item in visible_cases
+            ]
+            st.dataframe(pd.DataFrame(queue_rows), hide_index=True, width="stretch")
 
-    fig_rules = px.bar(x=[r[1] if r[2] else 0 for r in RULES], y=[r[0].split(" — ")[0] for r in RULES],
-                       orientation="h", title="Score Contribution by Rule",
-                       labels={"x":"Score points","y":""}, color=[r[1] if r[2] else 0 for r in RULES],
-                       color_continuous_scale="Reds")
-    fig_rules.update_layout(height=350, template="plotly_dark")
-    st.plotly_chart(fig_rules, use_container_width=True)
+        with evidence_col:
+            st.markdown(f'<div class="case-title">{case["title"]}</div>', unsafe_allow_html=True)
+            st.markdown(
+                f'<div class="case-meta">{case["id"]} · {case["scenario"]} · '
+                f'{case["organization"]} · {case["account_count"]} account(s)</div>',
+                unsafe_allow_html=True,
+            )
+            st.markdown(
+                f'''<div class="case-score-grid">
+                <div><div class="case-score-label">Risk score</div><div class="case-score-value">{result["score"]} / 100</div></div>
+                <div><div class="case-score-label">Risk tier</div><div class="case-score-value">{result["tier"]}</div></div>
+                <div><div class="case-score-label">Case status</div><div class="case-score-value">{case["status"]}</div></div>
+                </div>''',
+                unsafe_allow_html=True,
+            )
 
-with tab3:
-    st.subheader("Regulatory & Ethical Framework")
-    col1, col2 = st.columns(2)
-    with col1:
-        st.markdown("### FATF Key Compliance Points")
-        st.markdown("""
-- **Recommendation 15**: Countries must assess ML/TF risks from virtual assets proportionately.
-- **Explainability**: AI-based AML tools must produce outputs compliance officers can justify.
-- **De-risking**: FATF warns against blanket exclusions of customer segments.
-- **Collaborative analytics**: FATF (2021) identifies cross-institutional sharing as promising but legally constrained.
-        """)
-        st.markdown("### GDPR / Canadian PIPEDA")
-        st.markdown("""
-- Raw transaction data must not leave institutions without legal basis (GDPR Articles 5 & 25).
-- Federated Learning shares only model updates, not underlying data.
-- Canada's PIPEDA requires purpose limitation and data minimisation.
-        """)
-    with col2:
-        st.markdown("### Model Limitations")
-        st.warning("This dashboard is strictly academic. Outputs should not be interpreted as financial or legal advice.")
-        st.markdown("""
-- Training window (2021–2026) reflects specific market regimes.
-- The 5% drawdown threshold affects recall/precision tradeoffs.
-- AML scoring uses a simplified rule engine; production systems require graph analysis.
-- Fairness audits are required before deployment of algorithmic compliance tools.
-        """)
-        st.markdown("### EU AI Act (2024)")
-        st.markdown("""
-AML systems are likely classified as **high-risk AI**, requiring:
-- Transparency and logging of all decisions
-- Human oversight before enforcement action
-- Regular drift monitoring
-- Right of individuals to seek explanation and redress
-        """)
-    st.divider()
-    st.markdown("### References")
-    st.markdown("""
-- FATF (2021). *Opportunities and challenges of new technologies for AML/CFT.*
-- McMahan et al. (2017). *Communication-efficient learning of deep networks.* PMLR.
-- Regulation (EU) 2016/679 (GDPR); Regulation (EU) 2024/1689 (EU AI Act).
-- Chen, N. (2026). *Federated Learning in AML: A Socio-technical Analysis.* Ontario Tech University.
-    """)
+            st.subheader("Triggered evidence and context")
+            if result["hits"]:
+                hits = pd.DataFrame(result["hits"])
+                st.dataframe(hits, hide_index=True, width="stretch")
+            else:
+                st.success("No active rule crossed the synthetic scoring logic. Manual review remains available.")
 
+            st.plotly_chart(
+                build_graph_figure(case, result["score"]),
+                width="stretch",
+                config={"displayModeBar": False},
+            )
+            st.subheader("Evidence timeline")
+            st.dataframe(
+                pd.DataFrame(build_timeline(case)),
+                hide_index=True,
+                width="stretch",
+            )
+
+        with decision_col:
+            st.subheader("Human disposition")
+            st.caption("A score never triggers an enforcement action by itself.")
+            with st.form("decision_form", clear_on_submit=True):
+                action = st.selectbox("Disposition", ACTIONS)
+                reason_code = st.selectbox("Reason code", REASON_CODES)
+                note = st.text_area(
+                    "Investigation note",
+                    placeholder="State the evidence reviewed, alternative explanations, and why this disposition is proportionate.",
+                    height=170,
+                    max_chars=1000,
+                )
+                submitted = st.form_submit_button("Record decision", width="stretch")
+            if submitted:
+                try:
+                    entry = create_audit_entry(case["id"], version, action, reason_code, note)
+                    st.session_state.audit_log.append(entry)
+                    st.session_state.case_status[case["id"]] = action
+                    st.success(f"{case['id']} recorded as {action}. The case status updates on the next refresh.")
+                except ValueError as error:
+                    st.error(str(error))
+            st.caption("Required: reason code and a note of 12–1,000 characters.")
+
+    st.subheader("Session audit log")
+    if st.session_state.audit_log:
+        audit_df = pd.DataFrame(st.session_state.audit_log)
+        st.dataframe(audit_df, hide_index=True, width="stretch")
+        st.download_button(
+            "Download audit CSV",
+            data=audit_df.to_csv(index=False).encode("utf-8"),
+            file_name="account-integrity-session-audit.csv",
+            mime="text/csv",
+        )
+    else:
+        st.info("No dispositions recorded in this session. Complete the human disposition form to create an audit entry.")
+
+with evaluation_tab:
+    st.subheader("Control-version comparison")
+    st.caption(
+        "Metrics use ten labeled synthetic cases at the selected alert threshold. "
+        "They demonstrate evaluation mechanics, not production performance."
+    )
+    summary, all_details = compare_versions(threshold)
+    display_summary = summary.copy()
+    display_summary["Precision"] = display_summary["Precision"].map(lambda value: f"{value:.0%}")
+    display_summary["Recall"] = display_summary["Recall"].map(lambda value: f"{value:.0%}")
+    st.dataframe(display_summary, hide_index=True, width="stretch")
+
+    selected_details = evaluate_version(version, threshold)
+    outcome_counts = selected_details["Outcome"].value_counts()
+    outcome_cols = st.columns(4)
+    for column, outcome in zip(
+        outcome_cols,
+        ["True positive", "False positive", "False negative", "True negative"],
+    ):
+        column.metric(outcome, int(outcome_counts.get(outcome, 0)))
+
+    st.subheader(f"Case outcomes · {VERSION_LABELS[version]}")
+    st.dataframe(selected_details, hide_index=True, width="stretch")
+
+    st.subheader("What changed between versions")
+    st.markdown(
+        """
+- **V1** treats shared identifiers and velocity as strong standalone signals. It creates avoidable alerts for documented shared services.
+- **V2** adds coordination behavior and negative evidence from verified workspaces, expected payees, and approved architecture.
+- **V3** incorporates analyst feedback from prior confirmed abuse and strengthens same-organization context.
+- **Residual errors are intentional.** CASE-009 remains ambiguous, while CASE-010 demonstrates that rule-based controls can miss low-signal abuse.
+        """
+    )
+
+with method_tab:
+    st.subheader("Purpose and threat model")
+    st.markdown(
+        """
+This prototype translates investigation judgment into a small, testable platform workflow. It focuses on three synthetic threat scenarios:
+
+1. **Coordinated abuse:** accounts connected through shared devices, payees, networks, timing, or prior-abuse relationships.
+2. **API access misuse:** credential use across networks and activity inconsistent with a new account's baseline.
+3. **Identity evidence mismatch:** inconsistent organization, domain, or ownership evidence requiring analyst corroboration.
+
+The core review loop is **queue → evidence → rule explanation → human disposition → audit export**.
+        """
+    )
+    st.subheader("Architecture")
+    st.code(
+        """
+app.py                 Streamlit investigation workspace
+src/data.py            Deterministic synthetic cases and evidence timelines
+src/rules.py           Versioned positive signals and contextual adjustments
+src/graph.py           Account relationship visualization
+src/workflow.py        Disposition validation and audit-entry creation
+src/evaluation.py      Case-level TP / FP / FN / TN evaluation
+tests/                 Rules, workflow, evaluation, and data-integrity tests
+        """,
+        language="text",
+    )
+    st.subheader("Limitations and responsible-use boundaries")
+    st.markdown(
+        """
+- All entities, labels, relationships, and evidence are **synthetic**; no customer or production platform data is used.
+- Rule weights are illustrative product logic, **not regulatory thresholds or legal conclusions**.
+- Decisions are stored only in Streamlit session memory. Refreshing, reconnecting, or restarting may clear them; there is no database or external enforcement integration.
+- The project does **not** implement sanctions screening, real third-party verification, production appeals, authentication, or access control.
+- A graph relationship is an investigative lead, not proof of coordinated abuse. Context and analyst corroboration remain necessary.
+- Evaluation on ten hand-authored cases is illustrative and must not be presented as generalized model performance.
+        """
+    )
