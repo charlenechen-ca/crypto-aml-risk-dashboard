@@ -1,165 +1,103 @@
-# Crypto Risk & AML Monitoring Dashboard
+# Continuous KYB & Ownership Integrity Monitor
 
-<div align="center">
+A real-public-data KYB investigation prototype built with Streamlit. It combines GLEIF legal-entity and published parent records, official OFAC SDN primary names and aliases, optional Companies House registry / PSC retrieval, and persistent analyst adjudication.
 
-![Python](https://img.shields.io/badge/Python-3.10-3776AB?style=for-the-badge&logo=python&logoColor=white)
-![Streamlit](https://img.shields.io/badge/Streamlit-Dashboard-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white)
-![XGBoost](https://img.shields.io/badge/XGBoost-Crash_Detection-00897B?style=for-the-badge)
-![TensorFlow](https://img.shields.io/badge/TensorFlow-LSTM-FF6F00?style=for-the-badge&logo=tensorflow&logoColor=white)
-![Plotly](https://img.shields.io/badge/Plotly-Interactive_Charts-3F4F75?style=for-the-badge&logo=plotly&logoColor=white)
+**No synthetic companies, fabricated PSC records, fraud labels, or automatic enforcement.** A similar name is always presented as a candidate requiring corroboration, not a confirmed sanctions match.
 
-**Ontario Tech University · Winter 2026**
-*Nan Chen · Student ID: 101021912*
+## Investigation workflows
 
-**Live App:** [crypto-aml-dashboard.streamlit.app](https://crypto-aml-dashboard.streamlit.app)
+### GLEIF entity and ownership review
 
-</div>
+1. Search the official GLEIF API by legal name and optional country.
+2. Select a real LEI record and inspect status, jurisdiction, legal form, registration authority, and source timestamp.
+3. Retrieve direct and ultimate parent entities only when GLEIF publishes those relationships.
+4. Screen the subject and published parents against the cached OFAC SDN list and aliases.
+5. Persist an analyst decision with the entity evidence, list snapshot, threshold, and candidates.
 
----
+### Direct OFAC candidate screening
 
-## Overview
+- Download and validate the official `sdn.csv` and `alt.csv` files.
+- Join aliases to primary SDN records.
+- Normalize Unicode, punctuation, and spacing; rank similarity candidates with conservative subset handling.
+- Record an analyst dismissal, escalation, or second-review requirement with an evidence snapshot.
 
-An interactive web dashboard combining two machine learning systems for cryptocurrency risk management:
+### Companies House registry and PSC
 
-- **Price Risk**: LSTM next-day price forecasting and XGBoost tail-risk detection for BTC and SOL, with SHAP feature attribution
-- **AML Scoring**: Rule-based transaction pattern scoring engine aligned with FATF typology indicators, producing risk tiers and triggered rule lists
-- **Regulatory Context**: FATF, GDPR, PIPEDA, and EU AI Act compliance framing drawn from academic research on federated learning in AML
+When `CH_API_KEY` is configured, the application retrieves a live company profile and PSC list through the official API. The interface minimizes PSC fields and excludes dates of birth and full addresses. Without a key, the integration remains explicitly disabled; the app does not scrape the website or insert fallback companies.
 
-Built for compliance officers and risk analysts who need interpretable, scenario-based risk outputs — not just raw model predictions.
+## Engineering controls
 
----
+- Bounded HTTP timeouts and retries for transient responses.
+- Atomic OFAC cache replacement only after both files pass schema and row-count validation.
+- Snapshot timestamp, source URLs, SHA-256 hash, and row counts.
+- One-hour GLEIF application cache to reduce repeated requests.
+- Append-only application audit records in local SQLite, including JSON evidence snapshots.
+- Automated tests using recorded **real official public responses**, not invented entities.
 
-## Live Demo
+## Project structure
 
-The app is deployed on Streamlit Cloud. No installation required — open the link and interact immediately.
-
-```
-https://chennan7909-cmd-crypto-aml-risk-dashboard-app.streamlit.app
-```
-
----
-
-## Features
-
-### Tab 1 — Price Risk Dashboard
-
-- Real-time BTC / SOL price chart with crash alert markers
-- XGBoost 5%-drawdown crash probability time series (adjustable threshold)
-- LSTM next-day price forecast vs. actual with RMSE and MAPE metrics
-- SHAP feature importance bar chart for model interpretability
-
-### Tab 2 — AML Risk Scoring
-
-- 5 pre-configured transaction scenarios (normal retail, structuring, cross-border, rapid layering, mixer usage)
-- Manual parameter override for custom scenarios
-- Rule-based scoring engine across 8 FATF typology indicators
-- Risk tier output: Low / Medium / High / Critical
-- Gauge chart and score decomposition by rule
-
-### Tab 3 — Regulatory Context
-
-- FATF Recommendation 15 compliance summary
-- GDPR / Canadian PIPEDA data minimisation requirements
-- EU AI Act high-risk AI classification implications
-- Model limitations and ethical risk disclosure
-
----
-
-## Architecture
-
-```
-yfinance (BTC-USD + SOL-USD, Jan 2021 – Mar 2026)
-    |
-    +-- Feature Engineering
-    |     Standard: MA7, MA21, RSI, Bollinger Band, MACD, Volatility
-    |     Cross-asset: BTC signals lagged [1, 3, 7 days] -> SOL features
-    |
-    +-- XGBoost Classifier
-    |     Target: 1 if next-day return < -5%  |  Threshold: 0.30
-    |     scale_pos_weight for class imbalance  |  SHAP explainability
-    |
-    +-- LSTM Regressor
-    |     3-layer: LSTM(64) -> Dropout -> LSTM(32) -> Dropout -> Dense
-    |     Separate MinMaxScaler for X and y  |  EarlyStopping (patience=5)
-    |
-    +-- AML Rule Engine
-    |     8 FATF typology rules  |  Weighted score 0-100
-    |     Risk tiers: Low / Medium / High / Critical
-    |
-    +-- Streamlit Dashboard
-          @st.cache_resource: models trained once, cached for session
-          Plotly interactive charts  |  Sidebar controls
+```text
+app.py                           Streamlit investigation workspace
+src/clients/gleif.py             GLEIF entity and published parent retrieval
+src/clients/ofac.py              OFAC SDN / alias download, validation, and cache
+src/clients/companies_house.py   Optional authenticated registry and PSC client
+src/matching.py                  Conservative candidate generation
+src/models.py                    Shared entity, entry, and candidate models
+src/audit.py                     Persistent analyst decisions and evidence snapshots
+src/graph.py                     Published parent-relationship visualization
+tests/fixtures/                  Recorded official public API / file samples
 ```
 
----
-
-## Tech Stack
-
-| Component | Technology |
-|-----------|-----------|
-| Dashboard | Streamlit |
-| Charts | Plotly |
-| ML — Classification | XGBoost |
-| ML — Regression | LSTM (TensorFlow/Keras) |
-| Explainability | SHAP |
-| Data | yfinance (Yahoo Finance) |
-| Feature Engineering | Pandas, NumPy, Scikit-Learn |
-| Deployment | Streamlit Cloud |
-
----
-
-## Run Locally
+## Run locally
 
 ```bash
-git clone https://github.com/chennan7909-cmd/crypto-aml-risk-dashboard.git
+git clone https://github.com/charlenechen-ca/crypto-aml-risk-dashboard.git
 cd crypto-aml-risk-dashboard
-pip install -r requirements.txt
+git checkout kyb-ubo-integrity
+python -m pip install -r requirements.txt
 streamlit run app.py
 ```
 
-The app will open at `http://localhost:8501`. On first load, models are trained and cached automatically (~3 minutes for LSTM).
+The GLEIF and OFAC workflows require no API key. Use **Download / refresh OFAC SDN** in the sidebar before screening.
 
----
+To enable Companies House:
 
-## Model Performance
+```bash
+export CH_API_KEY='your-companies-house-key'
+streamlit run app.py
+```
 
-| Asset | Model | Metric | Value |
-|-------|-------|--------|-------|
-| BTC | LSTM | MAPE | ~2.8% |
-| BTC | XGBoost | ROC-AUC | ~0.77 |
-| SOL | LSTM | MAPE | ~2.5% |
-| SOL | XGBoost | ROC-AUC | ~0.74 |
+Optional runtime paths:
 
-Results vary slightly across runs due to non-stationarity of financial time series.
+```bash
+export KYB_CACHE_DIR='.cache'
+export KYB_AUDIT_DB='.cache/kyb_audit.db'
+```
 
----
+Never commit API keys, cached audit databases, or confidential analyst notes.
 
-## Ethical Disclaimer
+## Tests
 
-This dashboard is strictly academic. Model outputs should not be interpreted as financial or legal advice. Key limitations are documented in Tab 3 of the app, including training window bias, threshold sensitivity, AML rule engine simplification, and fairness risks of algorithmic compliance tools.
+```bash
+pytest -q
+```
 
----
+The GLEIF fixture is a recorded official response for two public Barclays LEI records retrieved on 2026-12-22. The OFAC fixtures contain the first records and aliases from the official files downloaded on the same date. Network access is not required for the test suite.
 
-## Related Projects
+## Official sources
 
-- [Real-Time SME Credit Risk Pipeline](https://github.com/chennan7909-cmd/sme-credit-risk-pipeline) — PySpark · Kafka · XGBoost · Lambda Architecture
-- [AI-Driven Crypto Risk Forecasting](https://github.com/chennan7909-cmd/crypto-risk-forecasting) — LSTM · XGBoost · BTC cross-asset signals
+- GLEIF API: https://www.gleif.org/en/lei-data/gleif-api
+- OFAC Sanctions List Service: https://ofac.treasury.gov/sanctions-list-service
+- Companies House Public Data API: https://developer-specs.company-information.service.gov.uk/
 
----
+Review the current source terms and attribution requirements before redistribution or commercial use.
 
-## References
+## Decision boundaries and limitations
 
-- FATF (2021). *Opportunities and challenges of new technologies for AML/CFT.*
-- McMahan et al. (2017). *Communication-efficient learning of deep networks.* PMLR.
-- Regulation (EU) 2016/679 (GDPR), Articles 5 and 25.
-- Regulation (EU) 2024/1689 (EU AI Act).
-- Chen, N. (2026). *Federated Learning in AML: A Socio-technical Analysis.* Ontario Tech University.
-
----
-
-<div align="center">
-
-*Built with Streamlit · XGBoost · TensorFlow · SHAP · Plotly*
-*Ontario Tech University · Winter 2026*
-
-</div>
+- This branch screens **OFAC SDN primary names and aliases only**. It does not include the non-SDN consolidated list, other jurisdictions, PEP data, or adverse media.
+- No candidate in one cached list is not a universal clearance. List freshness and scope are part of every review.
+- Name similarity is not identity resolution. Confirm or dismiss candidates using independent authoritative identifiers.
+- GLEIF parent relationships are not a complete UBO determination. Missing relationships and reporting exceptions require additional review.
+- Registry discrepancies are not proof of fraud or shell-company status.
+- This is a local, single-user portfolio prototype. It does not include authentication, RBAC, multi-user concurrency control, production secrets management, or account enforcement.
+- Companies House live retrieval cannot be verified in this runtime until a valid API key is supplied.
