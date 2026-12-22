@@ -1,296 +1,373 @@
-"""
-Crypto Risk & AML Monitoring Dashboard
-Nan Chen | Ontario Tech University
-Streamlit Cloud deployment — XGBoost only, no tensorflow/keras
-"""
+"""Continuous KYB & Ownership Integrity Monitor — official public data only."""
 
-import warnings
-warnings.filterwarnings("ignore")
-
-import streamlit as st
 import pandas as pd
-import numpy as np
-import plotly.graph_objects as go
-import plotly.express as px
-import yfinance as yf
-from sklearn.preprocessing import MinMaxScaler
-from sklearn.metrics import roc_auc_score, f1_score, mean_squared_error
-from xgboost import XGBClassifier, XGBRegressor
-import shap
+import streamlit as st
 
-st.set_page_config(page_title="Crypto Risk & AML Dashboard", page_icon="📊", layout="wide")
-st.title("Crypto Risk & AML Monitoring Dashboard")
-st.caption("Nan Chen · Ontario Tech University · XGBoost Price Forecasting + Crash Detection + AML Pattern Scoring")
-st.divider()
+from src.audit import DECISIONS, list_decisions, record_decision
+from src.clients.companies_house import CompaniesHouseClient
+from src.clients.gleif import GLEIFClient
+from src.clients.http import ConfigurationError, SourceError
+from src.clients.ofac import load_entries, load_metadata, refresh_ofac
+from src.graph import build_ownership_graph
+from src.matching import screen_name
 
-@st.cache_data(show_spinner="Downloading market data...")
-def load_raw(ticker):
-    df = yf.download(ticker, start="2021-01-01", end="2026-03-31", auto_adjust=True, progress=False)
-    df.columns = ["Close", "High", "Low", "Open", "Volume"]
-    return df[["Open", "High", "Low", "Close", "Volume"]].dropna()
 
-@st.cache_data(show_spinner="Engineering features...")
-def add_features(_df):
-    df = _df.copy()
-    df["MA7"] = df["Close"].rolling(7).mean()
-    df["MA21"] = df["Close"].rolling(21).mean()
-    df["MA_Ratio"] = df["MA7"] / df["MA21"]
-    delta = df["Close"].diff()
-    gain = delta.clip(lower=0).rolling(14).mean()
-    loss = (-delta.clip(upper=0)).rolling(14).mean()
-    df["RSI"] = 100 - (100 / (1 + gain / loss.replace(0, 1e-9)))
-    mid = df["Close"].rolling(20).mean()
-    std = df["Close"].rolling(20).std()
-    df["BB_Position"] = (df["Close"] - mid) / (2 * std + 1e-9)
-    ema12 = df["Close"].ewm(span=12).mean()
-    ema26 = df["Close"].ewm(span=26).mean()
-    macd = ema12 - ema26
-    df["MACD_Hist"] = macd - macd.ewm(span=9).mean()
-    df["Return"] = df["Close"].pct_change()
-    df["Volatility"] = df["Return"].rolling(7).std()
-    for lag in [1, 2, 3, 5, 7]:
-        df[f"Close_lag{lag}"] = df["Close"].shift(lag)
-        df[f"Return_lag{lag}"] = df["Return"].shift(lag)
-    df["Next_Return"] = df["Close"].pct_change().shift(-1)
-    df["Risk_Event"] = (df["Next_Return"] < -0.05).astype(int)
-    df["Target_Price"] = df["Close"].shift(-1)
-    return df.dropna()
+st.set_page_config(page_title="KYB & Ownership Integrity Monitor", layout="wide")
+st.markdown(
+    """
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
+    :root { --bg:#050810; --panel:#0c1220; --raised:#111a2b; --border:#263451;
+      --text:#e2e8f0; --muted:#a3b0c2; --cyan:#22d3ee; --mint:#34d399; --amber:#fbbf24; }
+    .stApp { background:var(--bg); color:var(--text); font-family:'IBM Plex Sans',sans-serif; }
+    [data-testid="stHeader"] { background:var(--bg); }
+    [data-testid="stSidebar"] { background:#080d18; border-right:1px solid var(--border); }
+    h1,h2,h3 { color:var(--text); letter-spacing:-0.02em; }
+    h1 { font-size:2rem !important; } h2 { font-size:1.35rem !important; } h3 { font-size:1.08rem !important; }
+    p,label,.stMarkdown { font-size:1rem; line-height:1.55; }
+    .kicker { color:var(--cyan); font:600 .75rem 'IBM Plex Mono',monospace; letter-spacing:.16em; text-transform:uppercase; }
+    .subtitle { color:var(--muted); max-width:78ch; margin:.35rem 0 1rem; }
+    .status { color:var(--mint); font:500 .75rem 'IBM Plex Mono',monospace; letter-spacing:.07em; text-transform:uppercase; }
+    .decision-boundary { border-top:1px solid var(--border); border-bottom:1px solid var(--border);
+      padding:.75rem 0; margin:.75rem 0; color:var(--muted); }
+    [data-testid="stMetric"] { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:.85rem 1rem; }
+    [data-testid="stMetricLabel"] { color:var(--muted); font-family:'IBM Plex Mono',monospace; }
+    [data-testid="stMetricValue"] { color:var(--text); font-family:'IBM Plex Mono',monospace; }
+    [data-testid="stTabs"] button { font-family:'IBM Plex Mono',monospace; font-size:.82rem; }
+    [data-testid="stTabs"] button[aria-selected="true"] { color:var(--cyan); }
+    .stButton button,.stDownloadButton button,[data-testid="stFormSubmitButton"] button { min-height:44px;
+      border-radius:8px; border:1px solid var(--cyan); background:var(--cyan); color:#082f49; font-weight:650; }
+    button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible { outline:2px solid var(--amber) !important; outline-offset:2px !important; }
+    [data-testid="stDataFrame"] { border:1px solid var(--border); border-radius:8px; }
+    [data-testid="stAlert"] { background:var(--raised); border:1px solid var(--border); color:var(--text); }
+    div[data-baseweb="select"] > div,input,textarea { background:var(--panel) !important; color:var(--text) !important; border-color:var(--border) !important; }
+    code { font-family:'IBM Plex Mono',monospace; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
-@st.cache_data(show_spinner="Adding BTC cross-asset signals...")
-def add_cross_asset(_sol_df, _btc_df):
-    sol = _sol_df.copy()
-    for lag in [1, 3, 7]:
-        for col in ["Return", "Volatility", "RSI", "MACD_Hist", "MA_Ratio"]:
-            sol[f"BTC_{col}_lag{lag}"] = _btc_df[col].shift(lag)
-    return sol.dropna()
 
-FEATURES_REG = ["Close_lag1","Close_lag2","Close_lag3","Close_lag5","Close_lag7",
-                "Return_lag1","Return_lag2","Return_lag3",
-                "Volume","Volatility","MA7","MA21","MA_Ratio","RSI","BB_Position","MACD_Hist"]
-FEATURES_CLF = ["Volume","Volatility","MA7","RSI","BB_Position","MACD_Hist","MA_Ratio",
-                "Return_lag1","Return_lag2","Return_lag3"]
+@st.cache_data(ttl=3600, show_spinner=False)
+def cached_gleif_search(name, country, limit):
+    return GLEIFClient().search(name, country, limit)
 
-@st.cache_resource(show_spinner="Training price forecast model...")
-def train_regressor(key, _df, features):
-    X = _df[features].values
-    y = _df["Target_Price"].values
-    split = int(len(X) * 0.8)
-    scaler = MinMaxScaler()
-    X_tr = scaler.fit_transform(X[:split])
-    X_te = scaler.transform(X[split:])
-    y_tr, y_te = y[:split], y[split:]
-    reg = XGBRegressor(n_estimators=300, max_depth=4, learning_rate=0.05,
-                       subsample=0.8, colsample_bytree=0.8, random_state=42, tree_method="hist")
-    reg.fit(X_tr, y_tr)
-    pred = reg.predict(X_te)
-    rmse = float(np.sqrt(mean_squared_error(y_te, pred)))
-    mape = float(np.mean(np.abs((y_te - pred) / (y_te + 1e-9))) * 100)
-    return reg, scaler, round(mape, 2), round(rmse, 0)
 
-@st.cache_resource(show_spinner="Training crash detection model...")
-def train_classifier(key, _df, features):
-    X = _df[features].values
-    y = _df["Risk_Event"].values
-    split = int(len(X) * 0.8)
-    X_tr, X_te = X[:split], X[split:]
-    y_tr, y_te = y[:split], y[split:]
-    ratio = max((y_tr == 0).sum() / max((y_tr == 1).sum(), 1), 1)
-    clf = XGBClassifier(n_estimators=200, max_depth=3, learning_rate=0.05,
-                        scale_pos_weight=ratio, eval_metric="logloss",
-                        random_state=42, tree_method="hist")
-    clf.fit(X_tr, y_tr)
-    proba = clf.predict_proba(X_te)[:, 1]
-    auc = roc_auc_score(y_te, proba)
-    f1 = f1_score(y_te, (proba > 0.30).astype(int), zero_division=0)
-    return clf, round(auc, 4), round(f1, 4)
+@st.cache_data(ttl=3600, show_spinner=False)
+def cached_gleif_bundle(lei):
+    return GLEIFClient().get_bundle(lei)
 
-with st.sidebar:
-    st.header("Controls")
-    asset = st.selectbox("Select Asset", ["BTC", "SOL"])
-    window = st.slider("Lookback window (days)", 60, 365, 180)
-    threshold = st.slider("Crash alert threshold", 0.10, 0.50, 0.30, 0.05)
-    st.divider()
-    st.markdown("**Model Info**")
-    st.markdown("- Price forecast: XGBoost Regressor")
-    st.markdown("- Crash detection: XGBoost Classifier + SHAP")
-    st.markdown("- Threshold: 0.30 (recall-prioritised)")
-    st.markdown("- SOL: +15 cross-asset BTC lag features")
 
-btc_raw = load_raw("BTC-USD")
-sol_raw = load_raw("SOL-USD")
-btc_full = add_features(btc_raw)
-sol_full = add_cross_asset(add_features(sol_raw), btc_full)
+@st.cache_resource(show_spinner=False)
+def cached_ofac_entries(list_sha):
+    return load_entries()
 
-if asset == "BTC":
-    df_full = btc_full
-    f_reg, f_clf = FEATURES_REG, FEATURES_CLF
-else:
-    btc_lags = [c for c in sol_full.columns if c.startswith("BTC_")]
-    df_full = sol_full
-    f_reg = FEATURES_REG + btc_lags
-    f_clf = FEATURES_CLF + btc_lags
 
-df = df_full.tail(window).copy()
-reg, reg_scaler, reg_mape, reg_rmse = train_regressor(asset, df_full, f_reg)
-clf, xgb_auc, xgb_f1 = train_classifier(asset, df_full, f_clf)
-
-tab1, tab2, tab3 = st.tabs(["Price Risk Dashboard", "AML Risk Scoring", "Regulatory Context"])
-
-with tab1:
-    st.subheader(f"{asset} — Price Risk Dashboard")
-    crash_proba = clf.predict_proba(df[f_clf].values)[:, 1]
-    df = df.copy()
-    df["Crash_Prob"] = crash_proba
-
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Current Price", f"${float(df['Close'].iloc[-1]):,.0f}")
-    c2.metric("Crash Probability", f"{float(crash_proba[-1]):.1%}")
-    c3.metric("Risk Tier", "Critical" if crash_proba[-1]>0.55 else "High" if crash_proba[-1]>0.35 else "Medium" if crash_proba[-1]>0.20 else "Low")
-    c4.metric(f"High-Risk Days (>{threshold:.0%})", f"{int((crash_proba>threshold).sum())} / {len(df)}")
-    st.divider()
-
-    mask = crash_proba > threshold
-    fig_price = go.Figure()
-    fig_price.add_trace(go.Scatter(x=df.index, y=df["Close"], name="Close Price", line=dict(color="#2196F3", width=1.5)))
-    fig_price.add_trace(go.Scatter(x=df.index[mask], y=df["Close"].values[mask], mode="markers",
-                                    name=f"Crash Alert (>{threshold:.0%})", marker=dict(color="red", size=7, symbol="x")))
-    fig_price.update_layout(title=f"{asset} Price with Crash Alerts", height=380, template="plotly_dark")
-    st.plotly_chart(fig_price, use_container_width=True)
-
-    fig_prob = go.Figure()
-    fig_prob.add_trace(go.Scatter(x=df.index, y=crash_proba, fill="tozeroy", name="Crash Probability", line=dict(color="#FF5722")))
-    fig_prob.add_hline(y=threshold, line_dash="dash", line_color="yellow", annotation_text=f"Threshold ({threshold:.0%})")
-    fig_prob.update_layout(title=f"Crash Probability  |  AUC {xgb_auc}  F1 {xgb_f1}", yaxis=dict(tickformat=".0%"), height=280, template="plotly_dark")
-    st.plotly_chart(fig_prob, use_container_width=True)
-
-    st.subheader("XGBoost Next-Day Price Forecast")
-    X_all = reg_scaler.transform(df_full[f_reg].values)
-    pred_all = reg.predict(X_all)
-    show_n = min(120, len(pred_all))
-    fig_reg = go.Figure()
-    fig_reg.add_trace(go.Scatter(x=df_full.index[-show_n:], y=df_full["Target_Price"].values[-show_n:], name="Actual", line=dict(color="#2196F3")))
-    fig_reg.add_trace(go.Scatter(x=df_full.index[-show_n:], y=pred_all[-show_n:], name="XGBoost Forecast", line=dict(color="#4CAF50", dash="dash")))
-    fig_reg.update_layout(title=f"Price Forecast  |  MAPE {reg_mape:.2f}%  RMSE ${reg_rmse:,.0f}", height=360, template="plotly_dark")
-    st.plotly_chart(fig_reg, use_container_width=True)
-
-    st.subheader("Feature Importance (SHAP)")
-    explainer = shap.TreeExplainer(clf)
-    shap_vals = explainer.shap_values(df_full[f_clf].tail(200))
-    shap_df = pd.DataFrame({"Feature": f_clf, "Mean |SHAP|": np.abs(shap_vals).mean(axis=0)}).sort_values("Mean |SHAP|", ascending=True)
-    fig_shap = px.bar(shap_df, x="Mean |SHAP|", y="Feature", orientation="h", title="Crash Risk Drivers",
-                      color="Mean |SHAP|", color_continuous_scale="Oranges")
-    fig_shap.update_layout(height=420, template="plotly_dark")
-    st.plotly_chart(fig_shap, use_container_width=True)
-
-with tab2:
-    st.subheader("AML Transaction Pattern Risk Scoring")
-    st.info("Select a transaction scenario or adjust parameters manually.")
-
-    SCENARIOS = {
-        "Normal retail purchase": {"amount_usd":500,"frequency_7d":2,"cross_border":False,"round_amount":False,"rapid_layering":False,"smurfing":False,"mixer_usage":False},
-        "High-frequency small transfers (structuring)": {"amount_usd":900,"frequency_7d":18,"cross_border":False,"round_amount":False,"rapid_layering":False,"smurfing":True,"mixer_usage":False},
-        "Large single cross-border transfer": {"amount_usd":85000,"frequency_7d":1,"cross_border":True,"round_amount":True,"rapid_layering":False,"smurfing":False,"mixer_usage":False},
-        "Rapid layering — multiple hops in 24h": {"amount_usd":22000,"frequency_7d":12,"cross_border":True,"round_amount":False,"rapid_layering":True,"smurfing":False,"mixer_usage":False},
-        "Mixer + cross-border + round amount": {"amount_usd":50000,"frequency_7d":5,"cross_border":True,"round_amount":True,"rapid_layering":False,"smurfing":False,"mixer_usage":True},
-    }
-
-    selected = st.selectbox("Transaction Scenario", list(SCENARIOS.keys()))
-    p = SCENARIOS[selected].copy()
-
-    with st.expander("Override parameters manually"):
-        col_a, col_b = st.columns(2)
-        with col_a:
-            p["amount_usd"] = st.number_input("Amount (USD)", 0, 1_000_000, int(p["amount_usd"]))
-            p["frequency_7d"] = st.slider("Transactions / 7 days", 1, 50, p["frequency_7d"])
-            p["cross_border"] = st.checkbox("Cross-border transfer", p["cross_border"])
-            p["round_amount"] = st.checkbox("Round-number amount", p["round_amount"])
-        with col_b:
-            p["rapid_layering"] = st.checkbox("Rapid layering pattern", p["rapid_layering"])
-            p["smurfing"] = st.checkbox("Smurfing / structuring", p["smurfing"])
-            p["mixer_usage"] = st.checkbox("Crypto mixer usage", p["mixer_usage"])
-
-    RULES = [
-        ("R1 — Amount exceeds $10,000 (FINTRAC reporting threshold)", 20, p["amount_usd"]>10000),
-        ("R2 — Amount exceeds $50,000 (large cash indicator)", 15, p["amount_usd"]>50000),
-        ("R3 — High transaction frequency (>10 in 7 days)", 20, p["frequency_7d"]>10),
-        ("R4 — Cross-border transfer (elevated jurisdiction risk)", 15, p["cross_border"]),
-        ("R5 — Round-number amount (classic structuring indicator)", 10, p["round_amount"]),
-        ("R6 — Rapid layering: multiple hops within 24 hours", 25, p["rapid_layering"]),
-        ("R7 — Smurfing: high-frequency sub-threshold amounts", 25, p["smurfing"]),
-        ("R8 — Crypto mixer usage detected (FATF red flag)", 30, p["mixer_usage"]),
+def candidate_rows(candidates):
+    return [
+        {
+            "Score": item.score,
+            "Strength": item.strength,
+            "Matched name": item.matched_name,
+            "Basis": item.match_basis,
+            "Listed name": item.listed_name,
+            "SDN ID": item.sanctions_id,
+            "Type": item.entry_type,
+            "Program": item.program,
+        }
+        for item in candidates
     ]
 
-    score = min(sum(pts for _, pts, hit in RULES if hit), 100)
-    triggered = [(label, pts) for label, pts, hit in RULES if hit]
-    tier, color = (("Low","#4CAF50") if score<20 else ("Medium","#FFC107") if score<45 else ("High","#FF5722") if score<70 else ("Critical","#B71C1C"))
 
-    c1, c2, c3 = st.columns(3)
-    c1.metric("AML Risk Score", f"{score} / 100")
-    c2.metric("Risk Tier", tier)
-    c3.metric("Rules Triggered", len(triggered))
+def render_decision_form(key, subject_name, subject_id, candidates, evidence):
+    st.subheader("Analyst adjudication")
+    st.caption("Record a review decision, not an automated sanctions determination. Do not enter confidential customer data.")
+    with st.form(key, clear_on_submit=True):
+        decision = st.selectbox("Review decision", DECISIONS)
+        rationale = st.text_area(
+            "Corroboration rationale",
+            placeholder="Document identifiers compared, conflicting evidence, and why the candidate is dismissed or escalated.",
+            height=140,
+            max_chars=2000,
+        )
+        submitted = st.form_submit_button("Persist review decision", width="stretch")
+    if submitted:
+        try:
+            audit_id = record_decision(
+                subject_name,
+                subject_id,
+                decision,
+                rationale,
+                {**evidence, "candidates": [item.public_dict() for item in candidates]},
+            )
+            st.success(f"Review decision persisted as audit record {audit_id}.")
+        except ValueError as error:
+            st.error(str(error))
 
-    fig_gauge = go.Figure(go.Indicator(mode="gauge+number", value=score, title={"text": "AML Risk Score"},
-        gauge={"axis":{"range":[0,100]},"bar":{"color":color},
-               "steps":[{"range":[0,20],"color":"#1B5E20"},{"range":[20,45],"color":"#F57F17"},
-                        {"range":[45,70],"color":"#BF360C"},{"range":[70,100],"color":"#7B1FA2"}],
-               "threshold":{"line":{"color":"white","width":3},"value":score}}))
-    fig_gauge.update_layout(height=300, template="plotly_dark")
-    st.plotly_chart(fig_gauge, use_container_width=True)
 
-    if triggered:
-        st.subheader("Triggered Risk Rules")
-        for label, _ in triggered:
-            st.error(label)
-    else:
-        st.success("No risk rules triggered — transaction pattern appears normal.")
+st.markdown('<div class="kicker">Official Public Data / Evidence-Led Review</div>', unsafe_allow_html=True)
+st.title("Continuous KYB & Ownership Integrity Monitor")
+st.markdown(
+    '<div class="subtitle">Legal-entity discovery, published parent relationships, OFAC SDN and alias screening, '
+    'and persistent analyst adjudication. No synthetic entities, no fraud labels, and no automatic enforcement.</div>',
+    unsafe_allow_html=True,
+)
+st.markdown('<div class="status">● Public-data prototype · candidate matches require corroboration</div>', unsafe_allow_html=True)
 
-    fig_rules = px.bar(x=[r[1] if r[2] else 0 for r in RULES], y=[r[0].split(" — ")[0] for r in RULES],
-                       orientation="h", title="Score Contribution by Rule",
-                       labels={"x":"Score points","y":""}, color=[r[1] if r[2] else 0 for r in RULES],
-                       color_continuous_scale="Reds")
-    fig_rules.update_layout(height=350, template="plotly_dark")
-    st.plotly_chart(fig_rules, use_container_width=True)
-
-with tab3:
-    st.subheader("Regulatory & Ethical Framework")
-    col1, col2 = st.columns(2)
-    with col1:
-        st.markdown("### FATF Key Compliance Points")
-        st.markdown("""
-- **Recommendation 15**: Countries must assess ML/TF risks from virtual assets proportionately.
-- **Explainability**: AI-based AML tools must produce outputs compliance officers can justify.
-- **De-risking**: FATF warns against blanket exclusions of customer segments.
-- **Collaborative analytics**: FATF (2021) identifies cross-institutional sharing as promising but legally constrained.
-        """)
-        st.markdown("### GDPR / Canadian PIPEDA")
-        st.markdown("""
-- Raw transaction data must not leave institutions without legal basis (GDPR Articles 5 & 25).
-- Federated Learning shares only model updates, not underlying data.
-- Canada's PIPEDA requires purpose limitation and data minimisation.
-        """)
-    with col2:
-        st.markdown("### Model Limitations")
-        st.warning("This dashboard is strictly academic. Outputs should not be interpreted as financial or legal advice.")
-        st.markdown("""
-- Training window (2021–2026) reflects specific market regimes.
-- The 5% drawdown threshold affects recall/precision tradeoffs.
-- AML scoring uses a simplified rule engine; production systems require graph analysis.
-- Fairness audits are required before deployment of algorithmic compliance tools.
-        """)
-        st.markdown("### EU AI Act (2024)")
-        st.markdown("""
-AML systems are likely classified as **high-risk AI**, requiring:
-- Transparency and logging of all decisions
-- Human oversight before enforcement action
-- Regular drift monitoring
-- Right of individuals to seek explanation and redress
-        """)
+metadata = load_metadata()
+ch_client = CompaniesHouseClient()
+with st.sidebar:
+    st.header("Source controls")
+    st.markdown("**GLEIF**  \nKeyless LEI API")
+    st.markdown(f"**Companies House**  \n{'Configured' if ch_client.configured else 'API key required'}")
+    st.markdown(f"**OFAC SDN cache**  \n{'Loaded' if metadata else 'Not loaded'}")
+    if st.button("Download / refresh OFAC SDN", width="stretch"):
+        try:
+            with st.spinner("Downloading and validating official SDN and alias files…"):
+                metadata = refresh_ofac()
+            cached_ofac_entries.clear()
+            st.success(f"Loaded {metadata['sdn_records']:,} SDN records and {metadata['alias_records']:,} aliases.")
+        except SourceError as error:
+            st.error(str(error))
+    threshold = st.slider("Candidate similarity threshold", 70, 100, 85, 1)
     st.divider()
-    st.markdown("### References")
-    st.markdown("""
-- FATF (2021). *Opportunities and challenges of new technologies for AML/CFT.*
-- McMahan et al. (2017). *Communication-efficient learning of deep networks.* PMLR.
-- Regulation (EU) 2016/679 (GDPR); Regulation (EU) 2024/1689 (EU AI Act).
-- Chen, N. (2026). *Federated Learning in AML: A Socio-technical Analysis.* Ontario Tech University.
-    """)
+    st.caption("OFAC files are cached locally. GLEIF responses are cached for one hour. Audit records use local SQLite.")
 
+entries = cached_ofac_entries(metadata["sha256"]) if metadata else []
+metric_cols = st.columns(4)
+metric_cols[0].metric("SDN records", f"{metadata['sdn_records']:,}" if metadata else "Not loaded")
+metric_cols[1].metric("Published aliases", f"{metadata['alias_records']:,}" if metadata else "Not loaded")
+metric_cols[2].metric("Match threshold", threshold)
+metric_cols[3].metric("Persisted reviews", len(list_decisions(500)))
+
+st.divider()
+gleif_tab, screening_tab, ch_tab, audit_tab = st.tabs(
+    ["GLEIF entity & ownership", "OFAC candidate screening", "Companies House", "Audit & provenance"]
+)
+
+with gleif_tab:
+    st.subheader("Legal-entity discovery")
+    with st.form("gleif_search_form"):
+        search_cols = st.columns([3, 1, 1])
+        legal_name = search_cols[0].text_input("Legal entity name", placeholder="Enter the registered legal name")
+        country = search_cols[1].text_input("Country", max_chars=2, placeholder="GB")
+        limit = search_cols[2].selectbox("Result limit", [5, 10, 20], index=1)
+        include_sole = st.checkbox("Include sole proprietors", value=False)
+        search_submitted = st.form_submit_button("Search GLEIF", width="stretch")
+    if search_submitted:
+        try:
+            with st.spinner("Retrieving official GLEIF records…"):
+                results = cached_gleif_search(legal_name, country, limit)
+            if not include_sole:
+                results = [item for item in results if item.category != "SOLE_PROPRIETOR"]
+            st.session_state.gleif_results = results
+            st.session_state.pop("selected_lei", None)
+        except (SourceError, ValueError) as error:
+            st.error(str(error))
+
+    results = st.session_state.get("gleif_results", [])
+    if not results:
+        st.info("Search GLEIF to retrieve real legal-entity records. Empty results are shown as empty; no fallback entities are supplied.")
+    else:
+        options = {item.lei: item for item in results}
+        selected_lei = st.selectbox(
+            "Select a legal entity",
+            options=list(options),
+            format_func=lambda lei: f"{options[lei].legal_name} · {lei} · {options[lei].jurisdiction}",
+            key="selected_lei",
+        )
+        try:
+            bundle = cached_gleif_bundle(selected_lei)
+            entity = bundle.subject
+            st.subheader(entity.legal_name)
+            facts = [
+                {"Field": "LEI", "Value": entity.lei},
+                {"Field": "Entity status", "Value": entity.status or "Not published"},
+                {"Field": "Jurisdiction", "Value": entity.jurisdiction or "Not published"},
+                {"Field": "Category", "Value": entity.category or "Not published"},
+                {"Field": "Legal form", "Value": entity.legal_form or "Not published"},
+                {"Field": "Registration authority", "Value": entity.registration_authority or "Not published"},
+                {"Field": "Registration identifier", "Value": entity.registration_id or "Not published"},
+                {"Field": "Legal-address city / country", "Value": " / ".join(filter(None, [entity.city, entity.country])) or "Not published"},
+                {"Field": "Retrieved at", "Value": entity.retrieved_at},
+            ]
+            st.dataframe(pd.DataFrame(facts), hide_index=True, width="stretch")
+            st.markdown(f"[Open official GLEIF record]({entity.source_url})")
+
+            st.subheader("Published ownership relationships")
+            st.caption("GLEIF Level 2 relationship data is not a complete UBO determination and contains no inferred ownership percentages.")
+            st.plotly_chart(build_ownership_graph(bundle), width="stretch", config={"displayModeBar": False})
+            if not bundle.direct_parent:
+                st.info("No direct-parent relationship is published for this record. This is not evidence that no parent exists.")
+            if not bundle.ultimate_parent:
+                st.info("No ultimate-parent relationship is published for this record. Reporting exceptions and missing relationships require separate review.")
+
+            st.subheader("Entity and parent candidate screening")
+            all_candidates = []
+            candidate_entities = []
+            if not entries:
+                st.info("Load the official OFAC SDN and alias files from the sidebar to screen this entity and its published parents.")
+            else:
+                for reviewed_entity in bundle.entities():
+                    candidates = screen_name(reviewed_entity.legal_name, entries, threshold, entity_only=True)
+                    for candidate in candidates:
+                        all_candidates.append(candidate)
+                        candidate_entities.append(reviewed_entity.legal_name)
+                if all_candidates:
+                    rows = candidate_rows(all_candidates)
+                    for row, reviewed_name in zip(rows, candidate_entities):
+                        row["Reviewed entity"] = reviewed_name
+                    st.warning("Name-similarity candidates are investigative leads, not confirmed sanctions matches.")
+                    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+                else:
+                    st.info("No candidates met the selected threshold in this SDN snapshot. This is not a universal sanctions clearance.")
+                render_decision_form(
+                    "gleif_decision_form",
+                    entity.legal_name,
+                    entity.lei,
+                    all_candidates,
+                    {
+                        "workflow": "GLEIF entity and published-parent review",
+                        "entity": entity.public_dict(),
+                        "direct_parent": bundle.direct_parent.public_dict() if bundle.direct_parent else None,
+                        "ultimate_parent": bundle.ultimate_parent.public_dict() if bundle.ultimate_parent else None,
+                        "ofac": metadata,
+                        "threshold": threshold,
+                    },
+                )
+        except (SourceError, ValueError) as error:
+            st.error(str(error))
+
+with screening_tab:
+    st.subheader("Direct OFAC SDN and alias screening")
+    st.caption("This screen covers the cached SDN list only. It does not include non-SDN consolidated programs or other jurisdictions.")
+    with st.form("ofac_screen_form"):
+        query = st.text_input("Name to screen", placeholder="Enter an entity name")
+        entity_only = st.checkbox("Entity records only", value=True)
+        screen_submitted = st.form_submit_button("Screen cached SDN list", width="stretch", disabled=not entries)
+    if screen_submitted:
+        try:
+            st.session_state.screen_query = query
+            st.session_state.screen_candidates = screen_name(query, entries, threshold, entity_only=entity_only)
+            st.session_state.screen_metadata = metadata
+            st.session_state.screen_threshold = threshold
+        except ValueError as error:
+            st.error(str(error))
+
+    if "screen_candidates" in st.session_state:
+        candidates = st.session_state.screen_candidates
+        query = st.session_state.screen_query
+        st.markdown(f"**Reviewed name:** {query}")
+        if candidates:
+            st.warning("Candidate only. Compare legal identifiers, jurisdiction, addresses, and other authoritative evidence before any decision.")
+            st.dataframe(pd.DataFrame(candidate_rows(candidates)), hide_index=True, width="stretch")
+        else:
+            st.info("No candidates met the selected threshold in this SDN snapshot. No conclusion is made about other lists or future designations.")
+        render_decision_form(
+            "ofac_decision_form",
+            query,
+            "DIRECT-NAME-SCREEN",
+            candidates,
+            {
+                "workflow": "Direct OFAC SDN name screen",
+                "query": query,
+                "ofac": st.session_state.screen_metadata,
+                "threshold": st.session_state.screen_threshold,
+            },
+        )
+
+with ch_tab:
+    st.subheader("Companies House registry and PSC")
+    if not ch_client.configured:
+        st.info(
+            "Companies House is not configured. Set CH_API_KEY in the runtime environment to enable live registry and PSC queries. "
+            "The application does not scrape the public website or substitute sample companies."
+        )
+        st.code("export CH_API_KEY='your-companies-house-key'", language="bash")
+    with st.form("companies_house_form"):
+        company_number = st.text_input("UK company number", placeholder="Eight-character company number")
+        ch_submitted = st.form_submit_button(
+            "Retrieve registry and PSC records",
+            width="stretch",
+            disabled=not ch_client.configured,
+        )
+    if ch_submitted:
+        try:
+            with st.spinner("Retrieving Companies House records…"):
+                st.session_state.ch_bundle = ch_client.get_bundle(company_number)
+        except (SourceError, ConfigurationError, ValueError) as error:
+            st.error(str(error))
+
+    if "ch_bundle" in st.session_state:
+        bundle = st.session_state.ch_bundle
+        profile = bundle["profile"]
+        address = profile.get("registered_office_address") or {}
+        facts = [
+            {"Field": "Company name", "Value": profile.get("company_name", "")},
+            {"Field": "Company number", "Value": profile.get("company_number", "")},
+            {"Field": "Status", "Value": profile.get("company_status", "Not published")},
+            {"Field": "Created", "Value": profile.get("date_of_creation", "Not published")},
+            {"Field": "Jurisdiction", "Value": profile.get("jurisdiction", "Not published")},
+            {"Field": "Type", "Value": profile.get("type", "Not published")},
+            {"Field": "SIC codes", "Value": ", ".join(profile.get("sic_codes", [])) or "Not published"},
+            {"Field": "Registered locality / country", "Value": " / ".join(filter(None, [address.get("locality"), address.get("country")])) or "Not published"},
+            {"Field": "Retrieved at", "Value": bundle["retrieved_at"]},
+        ]
+        st.dataframe(pd.DataFrame(facts), hide_index=True, width="stretch")
+        st.subheader("Persons with Significant Control — minimized view")
+        psc_rows = [
+            {
+                "Name": item.get("name", "Not published"),
+                "Kind": item.get("kind", ""),
+                "Nature of control": "; ".join(item.get("natures_of_control", [])),
+                "Country of residence": item.get("country_of_residence", ""),
+                "Notified on": item.get("notified_on", ""),
+                "Ceased on": item.get("ceased_on", ""),
+            }
+            for item in bundle["psc"]
+        ]
+        if psc_rows:
+            st.dataframe(pd.DataFrame(psc_rows), hide_index=True, width="stretch")
+            st.caption("Dates of birth, full addresses, and other non-required fields are intentionally excluded from this view.")
+        else:
+            st.info("No PSC items were returned. Review PSC statements and registry context before treating the ownership picture as complete.")
+        for url in bundle["source_urls"]:
+            st.markdown(f"[Official Companies House resource]({url})")
+
+with audit_tab:
+    st.subheader("Source provenance")
+    provenance_cols = st.columns(3)
+    provenance_cols[0].markdown("**GLEIF**\n\nKeyless API; entity and published parent records; one-hour application cache.")
+    provenance_cols[1].markdown("**OFAC**\n\nOfficial SDN and alias files; local snapshot hash and download timestamp.")
+    provenance_cols[2].markdown("**Companies House**\n\nLive API only when CH_API_KEY is configured; no web scraping fallback.")
+    if metadata:
+        st.json(metadata)
+    else:
+        st.info("No OFAC snapshot has been loaded in this runtime.")
+
+    st.subheader("Persistent review audit")
+    decisions = list_decisions(500)
+    if decisions:
+        audit_df = pd.DataFrame(decisions)
+        display_df = audit_df.drop(columns=["evidence_json"])
+        st.dataframe(display_df, hide_index=True, width="stretch")
+        st.download_button(
+            "Download complete audit CSV",
+            data=audit_df.to_csv(index=False).encode("utf-8"),
+            file_name="kyb-review-audit.csv",
+            mime="text/csv",
+        )
+        st.caption("CSV includes the evidence snapshot JSON for each review. Application records are append-only; SQLite file permissions remain a deployment responsibility.")
+    else:
+        st.info("No analyst decisions have been persisted in this runtime.")
+
+    st.subheader("Decision boundaries")
+    st.markdown(
+        """
+- A similar name is a **candidate**, not a confirmed sanctions match.
+- No candidate in one cached list is not a universal clearance.
+- A registry discrepancy is not proof of a shell company, fraud, or illicit ownership.
+- GLEIF parent relationships are published relationship records, not a complete UBO analysis.
+- This prototype does not enforce account restrictions, provide legal advice, or replace authorized compliance review.
+        """
+    )
