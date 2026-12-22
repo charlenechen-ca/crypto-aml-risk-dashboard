@@ -1,0 +1,346 @@
+{
+  "meta": {
+    "goldenCopy": {
+      "publishDate": "2026-12-22T08:00:00Z"
+    },
+    "pagination": {
+      "currentPage": 1,
+      "perPage": 2,
+      "from": 1,
+      "to": 2,
+      "total": 9,
+      "lastPage": 5
+    }
+  },
+  "links": {
+    "first": "https://api.gleif.org/api/v1/lei-records?filter%5Bentity.legalName%5D=Barclays+Bank+PLC&page%5Bnumber%5D=1&page%5Bsize%5D=2",
+    "next": "https://api.gleif.org/api/v1/lei-records?filter%5Bentity.legalName%5D=Barclays+Bank+PLC&page%5Bnumber%5D=2&page%5Bsize%5D=2",
+    "last": "https://api.gleif.org/api/v1/lei-records?filter%5Bentity.legalName%5D=Barclays+Bank+PLC&page%5Bnumber%5D=5&page%5Bsize%5D=2"
+  },
+  "data": [
+    {
+      "type": "lei-records",
+      "id": "2549003Q5J2G7ALNU316",
+      "attributes": {
+        "lei": "2549003Q5J2G7ALNU316",
+        "entity": {
+          "legalName": {
+            "name": "BARCLAYS BANK PLC",
+            "language": "en"
+          },
+          "otherNames": [],
+          "transliteratedOtherNames": [],
+          "legalAddress": {
+            "language": "en",
+            "addressLines": [
+              "31 Avenue De La Costa"
+            ],
+            "addressNumber": null,
+            "addressNumberWithinBuilding": null,
+            "mailRouting": null,
+            "city": "Monaco",
+            "region": "MC-MC",
+            "country": "MC",
+            "postalCode": "98000"
+          },
+          "headquartersAddress": {
+            "language": "en",
+            "addressLines": [
+              "1 Churchill Place"
+            ],
+            "addressNumber": null,
+            "addressNumberWithinBuilding": null,
+            "mailRouting": null,
+            "city": "London",
+            "region": null,
+            "country": "GB",
+            "postalCode": "E14 5HP"
+          },
+          "registeredAt": {
+            "id": "RA000452",
+            "other": null
+          },
+          "registeredAs": "68S01191",
+          "jurisdiction": "GB",
+          "category": "BRANCH",
+          "legalForm": {
+            "id": "B6ES",
+            "other": null
+          },
+          "associatedEntity": {
+            "lei": null,
+            "name": null
+          },
+          "status": "ACTIVE",
+          "expiration": {
+            "date": null,
+            "reason": null
+          },
+          "successorEntity": {
+            "lei": null,
+            "name": null
+          },
+          "successorEntities": [],
+          "creationDate": "1968-01-31T00:00:00Z",
+          "subCategory": null,
+          "otherAddresses": [],
+          "eventGroups": []
+        },
+        "registration": {
+          "initialRegistrationDate": "2021-10-21T11:13:26Z",
+          "lastUpdateDate": "2026-08-24T07:21:28Z",
+          "status": "ISSUED",
+          "nextRenewalDate": "2027-09-21T11:13:26Z",
+          "managingLou": "5493001KJTIIGC8Y1R12",
+          "corroborationLevel": "FULLY_CORROBORATED",
+          "validatedAt": {
+            "id": "RA000452",
+            "other": null
+          },
+          "validatedAs": "68S01191",
+          "otherValidationAuthorities": []
+        },
+        "bic": [
+          "BARCMCMXXXX"
+        ],
+        "mic": null,
+        "ocid": null,
+        "qcc": "QMCUAC689P",
+        "gem": null,
+        "permid": "5081405743",
+        "openSupplyHub": null,
+        "spglobal": [
+          "274704493"
+        ],
+        "conformityFlag": "CONFORMING"
+      },
+      "relationships": {
+        "managing-lou": {
+          "links": {
+            "related": "https://api.gleif.org/api/v1/lei-records/2549003Q5J2G7ALNU316/managing-lou"
+          }
+        },
+        "lei-issuer": {
+          "links": {
+            "related": "https://api.gleif.org/api/v1/lei-records/2549003Q5J2G7ALNU316/lei-issuer"
+          }
+        },
+        "field-modifications": {
+          "links": {
+            "related": "https://api.gleif.org/api/v1/lei-records/2549003Q5J2G7ALNU316/field-modifications"
+          }
+        },
+        "direct-children": {
+          "links": {
+            "relationship-records": "https://api.gleif.org/api/v1/lei-records/2549003Q5J2G7ALNU316/direct-child-relationships",
+            "related": "https://api.gleif.org/api/v1/lei-records/2549003Q5J2G7ALNU316/direct-children"
+          }
+        },
+        "head-office": {
+          "links": {
+            "lei-record": "https://api.gleif.org/api/v1/lei-records/2549003Q5J2G7ALNU316/head-office",
+            "relationship-record": "https://api.gleif.org/api/v1/lei-records/2549003Q5J2G7ALNU316/head-office-relationship"
+          }
+        }
+      },
+      "links": {
+        "self": "https://api.gleif.org/api/v1/lei-records/2549003Q5J2G7ALNU316"
+      }
+    },
+    {
+      "type": "lei-records",
+      "id": "G5GSEF7VJP5I7OUK5573",
+      "attributes": {
+        "lei": "G5GSEF7VJP5I7OUK5573",
+        "entity": {
+          "legalName": {
+            "name": "BARCLAYS BANK PLC",
+            "language": "en"
+          },
+          "otherNames": [],
+          "transliteratedOtherNames": [],
+          "legalAddress": {
+            "language": "en",
+            "addressLines": [
+              "1 CHURCHILL PLACE"
+            ],
+            "addressNumber": null,
+            "addressNumberWithinBuilding": null,
+            "mailRouting": null,
+            "city": "LONDON",
+            "region": "GB-LND",
+            "country": "GB",
+            "postalCode": "E14 5HP"
+          },
+          "headquartersAddress": {
+            "language": "en",
+            "addressLines": [
+              "1 CHURCHILL PLACE"
+            ],
+            "addressNumber": null,
+            "addressNumberWithinBuilding": null,
+            "mailRouting": null,
+            "city": "LONDON",
+            "region": "GB-LND",
+            "country": "GB",
+            "postalCode": "E14 5HP"
+          },
+          "registeredAt": {
+            "id": "RA000585",
+            "other": null
+          },
+          "registeredAs": "01026167",
+          "jurisdiction": "GB",
+          "category": "GENERAL",
+          "legalForm": {
+            "id": "B6ES",
+            "other": null
+          },
+          "associatedEntity": {
+            "lei": null,
+            "name": null
+          },
+          "status": "ACTIVE",
+          "expiration": {
+            "date": null,
+            "reason": null
+          },
+          "successorEntity": {
+            "lei": null,
+            "name": null
+          },
+          "successorEntities": [],
+          "creationDate": "1971-10-04T00:00:00Z",
+          "subCategory": null,
+          "otherAddresses": [],
+          "eventGroups": []
+        },
+        "registration": {
+          "initialRegistrationDate": "2012-06-06T15:51:54Z",
+          "lastUpdateDate": "2026-04-13T15:09:56Z",
+          "status": "ISSUED",
+          "nextRenewalDate": "2027-04-30T00:00:00Z",
+          "managingLou": "213800WAVVOPS85N2205",
+          "corroborationLevel": "FULLY_CORROBORATED",
+          "validatedAt": {
+            "id": "RA000585",
+            "other": null
+          },
+          "validatedAs": "01026167",
+          "otherValidationAuthorities": []
+        },
+        "bic": [
+          "BARCAEADXXX",
+          "BARCAUSSXXX",
+          "BARCGB210AE",
+          "BARCGB21CHP",
+          "BARCGB21CHQ",
+          "BARCGB22BEL",
+          "BARCGB22CLM",
+          "BARCGB22CLS",
+          "BARCGB22CMA",
+          "BARCGB22GCM",
+          "BARCGB22PMD",
+          "BARCGB22TPS",
+          "BARCGB22TRD",
+          "BARCGB22XXX",
+          "BARCGB23XXX",
+          "BARCGB2VXXX",
+          "BARCGB5GCCS",
+          "BARCGB5GXXX",
+          "BARCGB71XXX",
+          "BARCGBF1XXX",
+          "BARCGGS10S2",
+          "BARCGGS10WG",
+          "BARCGGS1XXX",
+          "BARCHKHHXXX",
+          "BARCIMD10D2",
+          "BARCIMD10D3",
+          "BARCIMD10D4",
+          "BARCIMD10D5",
+          "BARCIMD10D6",
+          "BARCIMD10D7",
+          "BARCIMD10WI",
+          "BARCIMD1XXX",
+          "BARCINBBXXX",
+          "BARCJES1022",
+          "BARCJES1023",
+          "BARCJES1026",
+          "BARCJES10S3",
+          "BARCJES10WJ",
+          "BARCJESAXXX",
+          "BARCJPJ2XXX",
+          "BARCSGSGXXX",
+          "BARCUS33XXX"
+        ],
+        "mic": [
+          "BPLC"
+        ],
+        "ocid": "gb/01026167",
+        "qcc": "QGB6JS1B77",
+        "gem": "E100002023035",
+        "permid": "4296470941",
+        "openSupplyHub": null,
+        "spglobal": [
+          "2456646"
+        ],
+        "conformityFlag": "CONFORMING"
+      },
+      "relationships": {
+        "managing-lou": {
+          "links": {
+            "related": "https://api.gleif.org/api/v1/lei-records/G5GSEF7VJP5I7OUK5573/managing-lou"
+          }
+        },
+        "lei-issuer": {
+          "links": {
+            "related": "https://api.gleif.org/api/v1/lei-records/G5GSEF7VJP5I7OUK5573/lei-issuer"
+          }
+        },
+        "field-modifications": {
+          "links": {
+            "related": "https://api.gleif.org/api/v1/lei-records/G5GSEF7VJP5I7OUK5573/field-modifications"
+          }
+        },
+        "direct-parent": {
+          "links": {
+            "relationship-record": "https://api.gleif.org/api/v1/lei-records/G5GSEF7VJP5I7OUK5573/direct-parent-relationship",
+            "lei-record": "https://api.gleif.org/api/v1/lei-records/G5GSEF7VJP5I7OUK5573/direct-parent"
+          }
+        },
+        "ultimate-parent": {
+          "links": {
+            "relationship-record": "https://api.gleif.org/api/v1/lei-records/G5GSEF7VJP5I7OUK5573/ultimate-parent-relationship",
+            "lei-record": "https://api.gleif.org/api/v1/lei-records/G5GSEF7VJP5I7OUK5573/ultimate-parent"
+          }
+        },
+        "direct-children": {
+          "links": {
+            "relationship-records": "https://api.gleif.org/api/v1/lei-records/G5GSEF7VJP5I7OUK5573/direct-child-relationships",
+            "related": "https://api.gleif.org/api/v1/lei-records/G5GSEF7VJP5I7OUK5573/direct-children"
+          }
+        },
+        "branches": {
+          "links": {
+            "relationship-records": "https://api.gleif.org/api/v1/lei-records/G5GSEF7VJP5I7OUK5573/branch-relationships",
+            "related": "https://api.gleif.org/api/v1/lei-records/G5GSEF7VJP5I7OUK5573/branches"
+          }
+        },
+        "managed-funds": {
+          "links": {
+            "relationship-records": "https://api.gleif.org/api/v1/lei-records/G5GSEF7VJP5I7OUK5573/managed-fund-relationships",
+            "related": "https://api.gleif.org/api/v1/lei-records/G5GSEF7VJP5I7OUK5573/managed-funds"
+          }
+        },
+        "isins": {
+          "links": {
+            "related": "https://api.gleif.org/api/v1/lei-records/G5GSEF7VJP5I7OUK5573/isins"
+          }
+        }
+      },
+      "links": {
+        "self": "https://api.gleif.org/api/v1/lei-records/G5GSEF7VJP5I7OUK5573"
+      }
+    }
+  ]
+}
